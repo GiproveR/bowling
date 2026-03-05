@@ -14,6 +14,7 @@ const (
 type Client struct {
 	ID           int
 	booking_time int
+	waiting_time <-chan time.Time
 }
 
 type Track struct {
@@ -41,11 +42,20 @@ func Dispatcher(clients chan Client, tracks chan Track, wg *sync.WaitGroup) {
 		}
 
 		if len(clientsQueue) > 0 && len(freeTracks) > 0 {
-			track, client := freeTracks[0], clientsQueue[0]
-			freeTracks, clientsQueue = freeTracks[1:], clientsQueue[1:]
+			client := clientsQueue[0]
+			clientsQueue = clientsQueue[1:]
 
-			wg.Add(1)
-			go track.startGame(client, wg)
+			select {
+			case <-client.waiting_time:
+				fmt.Printf("Клиент %d ушёл\n", client.ID)
+				wg.Done()
+				continue
+			default:
+				track := freeTracks[0]
+				freeTracks = freeTracks[1:]
+
+				go track.startGame(client, wg)
+			}
 		}
 	}
 }
@@ -65,16 +75,6 @@ func main() {
 
 	go Dispatcher(clients, tracks, &wg)
 
-	// clients <- Client{1, 2}
-	// clients <- Client{2, 6}
-	// clients <- Client{3, 4}
-	// clients <- Client{4, 7}
-	// clients <- Client{5, 7}
-	// clients <- Client{6, 2}
-	// clients <- Client{7, 2}
-	// clients <- Client{8, 2}
-	// time.Sleep(10 * time.Second)
-
 	finish := time.After(15 * time.Second)
 	clientId := 1
 
@@ -84,12 +84,14 @@ Clients_flow:
 		case <-finish:
 			break Clients_flow
 		default:
-			clients <- Client{clientId, rand.IntN(5) + 1}
+			//Получаем клиента с id, со случайным временем игры, со случайным временем ожидания
+			wg.Add(1)
+			clients <- Client{clientId, rand.IntN(5) + 1, time.After(time.Duration(rand.IntN(5)+2) * time.Second)}
 			clientId++
 			time.Sleep(time.Duration(rand.IntN(2)) * time.Second)
 		}
 	}
 
-	fmt.Printf("КОЛИЧЕСТВО КЛИЕНТОВ: %d\n", clientId-1)
 	wg.Wait()
+	fmt.Printf("КОЛИЧЕСТВО КЛИЕНТОВ: %d\n", clientId-1)
 }
