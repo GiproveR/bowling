@@ -22,58 +22,106 @@ type Track struct {
 	tracksChan chan Track
 }
 
-func (track Track) startGame(player Client, wg *sync.WaitGroup) {
-	fmt.Printf("На дорожке %d клиент %d начал игру\n", track.ID, player.ID)
+type Event struct {
+	action string
+}
+
+func (track Track) startGame(player Client, events chan Event, wg *sync.WaitGroup) {
+	events <- Event{action: "StartGame"}
 	time.Sleep(time.Second * time.Duration(player.booking_time))
-	fmt.Printf("На дорожке %d клиент %d закончил игру\n", track.ID, player.ID)
+	events <- Event{action: "EndGame"}
 	track.tracksChan <- track
 	defer wg.Done()
 }
 
-func Dispatcher(clients chan Client, tracks chan Track, wg *sync.WaitGroup) {
+func Dispatcher(clients chan Client, tracks chan Track, events chan Event, wg *sync.WaitGroup) {
 	clientsQueue := []Client{}
 	freeTracks := []Track{}
 	for {
-		select {
-		case client := <-clients:
-			clientsQueue = append(clientsQueue, client)
-		case track := <-tracks:
-			freeTracks = append(freeTracks, track)
-		}
-
 		if len(clientsQueue) > 0 && len(freeTracks) > 0 {
 			client := clientsQueue[0]
 			clientsQueue = clientsQueue[1:]
 
 			select {
 			case <-client.waiting_time:
-				fmt.Printf("Клиент %d ушёл\n", client.ID)
 				wg.Done()
+				events <- Event{action: "Leaving"}
 				continue
 			default:
 				track := freeTracks[0]
 				freeTracks = freeTracks[1:]
 
-				go track.startGame(client, wg)
+				go track.startGame(client, events, wg)
 			}
+		}
+
+		if clients == nil && len(clientsQueue) == 0 {
+			return
+		}
+
+		select {
+		case client, active := <-clients:
+			if !active {
+				clients = nil
+				continue
+			}
+			clientsQueue = append(clientsQueue, client)
+			events <- Event{action: "NewClient"}
+		case track := <-tracks:
+			freeTracks = append(freeTracks, track)
 		}
 	}
 }
 
-func Scoreboard() {}
+func Scoreboard(events chan Event, wgScoreboard *sync.WaitGroup) {
+	var totalClients, waitingClients, leavingClients, playingClients, gameEnded int
+	for event := range events {
+		switch event.action {
+		case "Leaving":
+			//Клиент ушёл
+			waitingClients--
+			leavingClients++
+		case "StartGame":
+			//Игра на дорожке началась
+			waitingClients--
+			playingClients++
+		case "EndGame":
+			//Игра закончилась
+			playingClients--
+			gameEnded++
+		case "NewClient":
+			//Новый клиент в очереди
+			totalClients++
+			waitingClients++
+		}
+
+		fmt.Printf("\n-------------------------------- ТАБЛО --------------------------------\n")
+		fmt.Printf("Клиентов за сегодня: | В очереди: | Играют: | Ушли: | Завершили игру: |\n")
+		fmt.Printf("%20d | %10d | %7d | %5d | %16d|\n", totalClients, waitingClients, playingClients, leavingClients, gameEnded)
+		fmt.Printf("-----------------------------------------------------------------------\n")
+	}
+	wgScoreboard.Done()
+}
 
 func main() {
 	var wg sync.WaitGroup
+	var wgScoreboard sync.WaitGroup
 
 	fmt.Println("Боулинг-центр")
 	clients := make(chan Client)
 	tracks := make(chan Track, 5)
+	events := make(chan Event, 1000)
 
 	for i := 0; i < pull; i++ {
-		tracks <- Track{i, tracks}
+		tracks <- Track{
+			ID:         i,
+			tracksChan: tracks,
+		}
 	}
 
-	go Dispatcher(clients, tracks, &wg)
+	wgScoreboard.Add(1)
+	go Scoreboard(events, &wgScoreboard)
+	go Dispatcher(clients, tracks, events, &wg)
 
 	finish := time.After(15 * time.Second)
 	clientId := 1
@@ -82,16 +130,22 @@ Clients_flow:
 	for {
 		select {
 		case <-finish:
+			close(clients)
 			break Clients_flow
 		default:
 			//Получаем клиента с id, со случайным временем игры, со случайным временем ожидания
 			wg.Add(1)
-			clients <- Client{clientId, rand.IntN(5) + 1, time.After(time.Duration(rand.IntN(5)+2) * time.Second)}
+			clients <- Client{
+				ID:           clientId,
+				booking_time: rand.IntN(5) + 1,
+				waiting_time: time.After(time.Duration(rand.IntN(5)+2) * time.Second),
+			}
 			clientId++
 			time.Sleep(time.Duration(rand.IntN(2)) * time.Second)
 		}
 	}
 
 	wg.Wait()
-	fmt.Printf("КОЛИЧЕСТВО КЛИЕНТОВ: %d\n", clientId-1)
+	close(events)
+	wgScoreboard.Wait()
 }
