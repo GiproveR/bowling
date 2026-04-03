@@ -73,32 +73,35 @@ func Dispatcher(clients chan Client, tracks chan Track, events chan Event, wg *s
 	}
 }
 
-func Scoreboard(events chan Event, wgScoreboard *sync.WaitGroup) {
-	var totalClients, waitingClients, leavingClients, playingClients, gameEnded int
+type Stats struct {
+	totalClients, waitingClients, leavingClients, playingClients, gameEnded int
+}
+
+func Scoreboard(events chan Event, wgScoreboard *sync.WaitGroup, stats *Stats) {
 	for event := range events {
 		switch event.action {
 		case "Leaving":
 			//Клиент ушёл
-			waitingClients--
-			leavingClients++
+			stats.waitingClients--
+			stats.leavingClients++
 		case "StartGame":
 			//Игра на дорожке началась
-			waitingClients--
-			playingClients++
+			stats.waitingClients--
+			stats.playingClients++
 		case "EndGame":
 			//Игра закончилась
-			playingClients--
-			gameEnded++
+			stats.playingClients--
+			stats.gameEnded++
 		case "NewClient":
 			//Новый клиент в очереди
-			totalClients++
-			waitingClients++
+			stats.totalClients++
+			stats.waitingClients++
 		}
 
-		fmt.Printf("\n-------------------------------- ТАБЛО --------------------------------\n")
-		fmt.Printf("Клиентов за сегодня: | В очереди: | Играют: | Ушли: | Завершили игру: |\n")
-		fmt.Printf("%20d | %10d | %7d | %5d | %16d|\n", totalClients, waitingClients, playingClients, leavingClients, gameEnded)
-		fmt.Printf("-----------------------------------------------------------------------\n")
+		// fmt.Printf("\n-------------------------------- ТАБЛО --------------------------------\n")
+		// fmt.Printf("Клиентов за сегодня: | В очереди: | Играют: | Ушли: | Завершили игру: |\n")
+		// fmt.Printf("%20d | %10d | %7d | %5d | %16d|\n", stats.totalClients, stats.waitingClients, stats.playingClients, stats.leavingClients, stats.gameEnded)
+		// fmt.Printf("-----------------------------------------------------------------------\n")
 	}
 	wgScoreboard.Done()
 }
@@ -109,7 +112,7 @@ func main() {
 
 	fmt.Println("Боулинг-центр")
 	clients := make(chan Client)
-	tracks := make(chan Track, 5)
+	tracks := make(chan Track, pull)
 	events := make(chan Event, 1000)
 
 	for i := 0; i < pull; i++ {
@@ -120,7 +123,8 @@ func main() {
 	}
 
 	wgScoreboard.Add(1)
-	go Scoreboard(events, &wgScoreboard)
+	stats := Stats{}
+	go Scoreboard(events, &wgScoreboard, &stats)
 	go Dispatcher(clients, tracks, events, &wg)
 
 	finish := time.After(15 * time.Second)
@@ -148,4 +152,9 @@ Clients_flow:
 	wg.Wait()
 	close(events)
 	wgScoreboard.Wait()
+
+	fmt.Printf("\n-------------------------------- ТАБЛО --------------------------------\n")
+	fmt.Printf("Клиентов за сегодня: | В очереди: | Играют: | Ушли: | Завершили игру: |\n")
+	fmt.Printf("%20d | %10d | %7d | %5d | %16d|\n", stats.totalClients, stats.waitingClients, stats.playingClients, stats.leavingClients, stats.gameEnded)
+	fmt.Printf("-----------------------------------------------------------------------\n")
 }
